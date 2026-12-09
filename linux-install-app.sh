@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Установка программ на Kubuntu 26.04
+# Установка программ на Ubuntu / Kubuntu (24.04+)
 # Запуск: bash linux-install-app.sh   (НЕ через sudo — пароль спросит сам)
 # Повторный запуск безопасен: уже установленные программы пропускаются.
 
@@ -15,6 +15,22 @@ TMP=$(mktemp -d)
 chmod 755 "$TMP"
 SUDO_PID=""
 trap '[[ -n "$SUDO_PID" ]] && kill "$SUDO_PID" 2>/dev/null || true; rm -rf "$TMP"' EXIT
+
+UBUNTU_VER=""
+if [[ -r /etc/os-release ]]; then
+  UBUNTU_VER=$(. /etc/os-release && printf '%s' "${VERSION_ID:-}")
+fi
+
+# Версии Ubuntu для поиска пакетов: сначала текущая, затем резервные (не новее текущей)
+ubuntu_versions() {
+  local v seen=" "
+  for v in "$UBUNTU_VER" "$@"; do
+    [[ -n "$v" && "$seen" != *" $v "* ]] || continue
+    if [[ "$UBUNTU_VER" =~ ^[0-9]{2}\.[0-9]{2}$ && "$v" > "$UBUNTU_VER" ]]; then continue; fi
+    seen+="$v "
+    echo "$v"
+  done
+}
 
 step() { echo -e "\n\033[1;34m==> $1\033[0m"; }
 ok()   { echo -e "\033[1;32m✔ $1\033[0m"; }
@@ -64,33 +80,43 @@ SUDO_PID=$!
 # ---------- Подготовка ----------
 step "Обновление системы и базовые пакеты"
 sudo apt update && sudo apt upgrade -y
-sudo apt install -y curl wget gnupg flatpak plasma-discover-backend-flatpak
+BASE_PKGS=(curl wget gnupg flatpak)
+if deb_installed "plasma-discover"; then
+  BASE_PKGS+=(plasma-discover-backend-flatpak)
+elif deb_installed "gnome-software"; then
+  BASE_PKGS+=(gnome-software-plugin-flatpak)
+fi
+sudo apt install -y "${BASE_PKGS[@]}"
 sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
 # ---------- Криптография и пароли ----------
 step "VeraCrypt"
 if deb_installed "veracrypt"; then skip "VeraCrypt"; else
   VC_OK=0
-  for V in 26.04 25.04; do
+  while IFS= read -r V; do
     VC_URL="https://launchpad.net/veracrypt/trunk/1.26.24/+download/veracrypt-1.26.24-Ubuntu-${V}-amd64.deb"
     if wget -q --spider "$VC_URL"; then
       install_deb "VeraCrypt (сборка $V)" "$VC_URL"
       VC_OK=1
       break
     fi
-  done
-  [[ $VC_OK -eq 1 ]] || fail "VeraCrypt (не найдена сборка для 26.04/25.04)"
+  done < <(ubuntu_versions 26.04 25.04 24.04)
+  [[ $VC_OK -eq 1 ]] || fail "VeraCrypt (не найдена сборка для Ubuntu ${UBUNTU_VER:-unknown})"
 fi
 
-step "Cryptomator (PPA)"
-if deb_installed "cryptomator"; then skip "Cryptomator"; else
+step "Cryptomator (PPA / Flathub)"
+if deb_installed "cryptomator" || flatpak_installed "org.cryptomator.Cryptomator"; then
+  skip "Cryptomator"
+else
   sudo apt install -y software-properties-common
   if sudo add-apt-repository -y ppa:sebastian-stenzel/cryptomator \
      && sudo apt update \
      && sudo apt install -y cryptomator; then
-    ok "Cryptomator"
+    ok "Cryptomator (PPA)"
   else
-    fail "Cryptomator"
+    echo "PPA Cryptomator недоступен для этой версии Ubuntu — откатываю PPA и ставлю из Flathub..."
+    sudo add-apt-repository -y --remove ppa:sebastian-stenzel/cryptomator >/dev/null 2>&1 || true
+    install_flatpak "Cryptomator (Flathub)" org.cryptomator.Cryptomator
   fi
 fi
 
@@ -221,19 +247,24 @@ if [[ -d /opt/AmneziaVPN ]] || has AmneziaVPN; then skip "AmneziaVPN"; else
 fi
 
 # ---------- MEGA ----------
-step "MEGAsync + расширение Dolphin"
+step "MEGAsync + расширение файлового менеджера"
 if deb_installed "megasync"; then skip "MEGAsync"; else
   MEGA_OK=0
-  for V in 26.04 25.10; do
+  while IFS= read -r V; do
     BASE="https://mega.nz/linux/repo/xUbuntu_${V}/amd64"
     if wget -q --spider "$BASE/megasync-xUbuntu_${V}_amd64.deb"; then
       install_deb "MEGAsync (сборка $V)" "$BASE/megasync-xUbuntu_${V}_amd64.deb"
-      install_deb "Dolphin-MEGAsync" "$BASE/dolphin-megasync-xUbuntu_${V}_amd64.deb"
+      if has dolphin && wget -q --spider "$BASE/dolphin-megasync-xUbuntu_${V}_amd64.deb"; then
+        install_deb "Dolphin-MEGAsync" "$BASE/dolphin-megasync-xUbuntu_${V}_amd64.deb"
+      fi
+      if has nautilus && wget -q --spider "$BASE/nautilus-megasync-xUbuntu_${V}_amd64.deb"; then
+        install_deb "Nautilus-MEGAsync" "$BASE/nautilus-megasync-xUbuntu_${V}_amd64.deb"
+      fi
       MEGA_OK=1
       break
     fi
-  done
-  [[ $MEGA_OK -eq 1 ]] || fail "MEGAsync (нет сборки для 26.04/25.10)"
+  done < <(ubuntu_versions 26.04 25.10 24.04)
+  [[ $MEGA_OK -eq 1 ]] || fail "MEGAsync (нет сборки для Ubuntu ${UBUNTU_VER:-unknown})"
 fi
 
 # ---------- Итог ----------
