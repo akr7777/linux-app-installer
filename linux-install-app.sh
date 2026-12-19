@@ -157,6 +157,17 @@ else
   fi
 fi
 
+step "OpenAI Codex"
+if has codex || [[ -x "$HOME/.local/bin/codex" ]]; then
+  skip "OpenAI Codex"
+else
+  if curl -fsSL https://chatgpt.com/codex/install.sh | sh; then
+    ok "OpenAI Codex"
+  else
+    fail "OpenAI Codex"
+  fi
+fi
+
 # ---------- Виртуализация ----------
 step "Virtual Machine Manager (QEMU/KVM + libvirt)"
 if deb_installed "virt-manager"; then skip "Virtual Machine Manager"; else
@@ -196,11 +207,6 @@ if snap list vlc >/dev/null 2>&1; then skip "VLC"; else
 fi
 
 # ---------- SSH-клиенты ----------
-step "Termius"
-if deb_installed "termius(-app)?"; then skip "Termius"; else
-  install_deb "Termius" "https://www.termius.com/download/linux/Termius.deb"
-fi
-
 step "Voltius (apt-репозиторий)"
 if deb_installed "voltius"; then skip "Voltius"; else
   if sudo install -d -m 755 /usr/share/keyrings \
